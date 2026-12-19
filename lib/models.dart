@@ -3,30 +3,24 @@ class Chat {
   const Chat({
     required this.id,
     required this.name,
+    required this.usedAt,
+    this.firstAt,
     this.lastBody,
     this.lastAt,
     this.entryCount = 0,
   });
 
+  /// Only meaningful while the app is running.
   final int id;
   final String name;
 
+  /// When it was last logged to, or created if it is empty.
+  final DateTime usedAt;
+
+  final DateTime? firstAt;
   final String? lastBody;
   final DateTime? lastAt;
   final int entryCount;
-
-  factory Chat.fromRow(Map<String, Object?> row) {
-    final lastAt = row['last_at'] as int?;
-    return Chat(
-      id: row['id'] as int,
-      name: row['name'] as String,
-      lastBody: row['last_body'] as String?,
-      lastAt: lastAt == null
-          ? null
-          : DateTime.fromMillisecondsSinceEpoch(lastAt),
-      entryCount: row['entry_count'] as int,
-    );
-  }
 }
 
 /// One message sent to a [Chat].
@@ -38,17 +32,12 @@ class Entry {
     required this.at,
   });
 
+  /// Only meaningful while the app is running.
   final int id;
   final int chatId;
   final String body;
 
-  /// When the activity happened, which may be earlier than when it was typed.
+  /// When the activity happened, to the minute. It may be earlier than when it
+  /// was typed.
   final DateTime at;
-
-  factory Entry.fromRow(Map<String, Object?> row) => Entry(
-    id: row['id'] as int,
-    chatId: row['chat_id'] as int,
-    body: row['body'] as String,
-    at: DateTime.fromMillisecondsSinceEpoch(row['at'] as int),
-  );
 }

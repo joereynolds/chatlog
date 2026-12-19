@@ -13,7 +13,6 @@ import 'package:integration_test/integration_test.dart';
 import 'package:intl/intl.dart';
 import 'package:log_chat/main.dart';
 import 'package:log_chat/store.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// Pass --dart-define=SHOTS=/some/dir to save screenshots along the way.
 const _shots = String.fromEnvironment('SHOTS');
@@ -57,7 +56,9 @@ void main() {
     tester.testTextInput.register();
     addTearDown(tester.testTextInput.unregister);
 
-    final store = await LogStore.open(databaseFactoryFfi, inMemoryDatabasePath);
+    final folder = await Directory.systemTemp.createTemp('log_chat_test');
+    addTearDown(() => folder.delete(recursive: true));
+    final store = await LogStore.open(folder.path);
     final boundary = GlobalKey();
     await tester.pumpWidget(
       RepaintBoundary(
@@ -75,7 +76,7 @@ void main() {
       await File('$_shots/$name.png').writeAsBytes(png!.buffer.asUint8List());
     }
 
-    /// The database answers on another isolate, so wait for the UI to follow.
+    /// Loading is asynchronous, so wait for the UI to follow.
     Future<void> until(Finder finder, {bool gone = false}) async {
       for (var i = 0; i < 100; i++) {
         await tester.pumpAndSettle();
@@ -177,6 +178,17 @@ void main() {
     expect(all.key, startsWith('log-chat-'));
     expect(all.value, contains(',Gym,"Squat 3x5, ""easy""\nBench 60kg 💪"'));
 
+    // Something else writes to a log, and it turns up by itself.
+    await File(
+      '${folder.path}/Bouldering.md',
+    ).writeAsString('- 2026-01-01 18:30 Flashed a V4\n', mode: FileMode.append);
+    await until(find.text('Flashed a V4'));
+    await tap(find.byIcon(Icons.adaptive.more));
+    await tap(find.text('Logs folder'));
+    await until(find.text(folder.path));
+    await shot('6b-folder');
+    await tap(find.text('Close'));
+
     // Create a log of our own; it opens straight away.
     await tap(find.byTooltip('New log'));
     await tester.enterText(find.byType(TextField), 'Running');
@@ -246,10 +258,45 @@ void main() {
     await until(find.text(today));
     await shot('9-activity-day');
     await tap(
-      find.descendant(of: find.byType(BottomSheet), matching: find.text('Gym')),
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.widgetWithText(ListTile, 'Gym'),
+      ),
     );
     await until(find.byTooltip('Send'));
     await tap(find.byType(BackButton));
+
+    // Quick log to an empty day, with and without a note.
+    final emptyDay = find
+        .byWidgetPredicate(
+          (w) => w is Tooltip && (w.message ?? '').endsWith('\nNothing logged'),
+        )
+        .first;
+    await until(emptyDay);
+    final day = tester.widget<Tooltip>(emptyDay).message!.split('\n').first;
+    Future<List<String>> logged() async => [
+      for (final e in await store.entries())
+        if (DateFormat('EEE d MMM y').format(e.at) == day)
+          '${store.chat(e.chatId)!.name}: ${e.body}',
+    ];
+    await tap(emptyDay);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Note (optional)'),
+      'Easy 5k',
+    );
+    await tester.pumpAndSettle();
+    await shot('11-quick-log');
+    await tap(find.byTooltip('Log Running'));
+    await until(find.byTooltip('$day\nRunning'));
+    expect(await logged(), ['Running: Easy 5k']);
+    await shot('12-quick-logged');
+    await tap(find.text('Undo'));
+    await until(find.byTooltip('$day\nNothing logged'));
+    expect(await logged(), isEmpty);
+    await tap(find.byTooltip('$day\nNothing logged'));
+    await tap(find.byTooltip('Log Gym'));
+    await until(find.byTooltip('$day\nGym'));
+    expect(await logged(), ['Gym: Done']);
     await binding.setSurfaceSize(const Size(1100, 1250));
     await until(find.text('Year'));
     await shot('10-activity-wide');

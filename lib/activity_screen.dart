@@ -73,44 +73,61 @@ class _ActivityScreenState extends State<ActivityScreen> {
     });
   }
 
-  Future<void> _showDay(DateTime day, List<Entry> entries) async {
-    final entry = await showModalBottomSheet<Entry>(
+  Future<void> _showDay(
+    DateTime day,
+    List<Entry> entries,
+    List<Chat> chats,
+    Map<int, Color> colors,
+  ) async {
+    // The sheet answers with what to do once it has closed.
+    final action = await showModalBottomSheet<VoidCallback>(
       context: context,
       showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            ListTile(
-              title: Text(_dayTitle(day)),
-              subtitle: Text(
-                entries.isEmpty
-                    ? 'Nothing logged'
-                    : _entryCount(entries.length),
-              ),
-            ),
-            for (final entry in entries.reversed)
-              ListTile(
-                title: Text(_store.chat(entry.chatId)?.name ?? ''),
-                subtitle: Text(
-                  entry.body,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: Text(timeLabel(context, entry.at)),
-                onTap: () => Navigator.pop(context, entry),
-              ),
-          ],
-        ),
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => _DaySheet(
+        day: day,
+        entries: entries,
+        chats: chats,
+        colors: colors,
+        onOpen: (entry) => Navigator.pop(context, () => _open(entry)),
+        onLog: (chat, body, at) =>
+            Navigator.pop(context, () => _quickLog(chat, body, at)),
       ),
     );
-    if (entry == null || !mounted) return;
-    await Navigator.push(
+    if (mounted) action?.call();
+  }
+
+  void _open(Entry entry) => Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => ChatScreen(store: _store, chatId: entry.chatId),
+    ),
+  );
+
+  Future<void> _quickLog(Chat chat, String body, DateTime at) async {
+    final messenger = ScaffoldMessenger.of(context);
+    // Outlives this screen, as the message with Undo does.
+    final navigator = Navigator.of(context);
+    late final int id;
+    final logged = await attempt(
       context,
-      MaterialPageRoute<void>(
-        builder: (_) => ChatScreen(store: _store, chatId: entry.chatId),
-      ),
+      () async => id = await _store.addEntry(chat.id, body, at: at),
     );
+    if (!logged) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('${chat.name} logged for ${_dayTitle(at)}'),
+          persist: false,
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () =>
+                attempt(navigator.context, () => _store.deleteEntry(id)),
+          ),
+        ),
+      );
   }
 
   @override
@@ -120,8 +137,8 @@ class _ActivityScreenState extends State<ActivityScreen> {
       appBar: AppBar(title: const Text('Activity')),
       body: all == null
           ? const SizedBox.shrink()
-          : all.isEmpty
-          ? const Center(child: Text('Nothing logged yet'))
+          : _store.chats.isEmpty
+          ? const Center(child: Text('Create a log first'))
           : _charts(all),
     );
   }
@@ -135,8 +152,15 @@ class _ActivityScreenState extends State<ActivityScreen> {
           e,
     ];
     final byDay = groupByDay(entries);
-    // Colours follow creation order, so filtering never repaints a log.
-    final ordered = [..._store.chats]..sort((a, b) => a.id.compareTo(b.id));
+    // Colours go by who was logged to first, so filtering never repaints a log
+    // and new ones come last.
+    final ordered = [..._store.chats]
+      ..sort((a, b) {
+        final byFirst = (a.firstAt ?? a.usedAt).compareTo(
+          b.firstAt ?? b.usedAt,
+        );
+        return byFirst != 0 ? byFirst : a.name.compareTo(b.name);
+      });
     final colors = {
       for (final (i, chat) in ordered.indexed)
         chat.id: i < _logColors.length ? _logColors[i] : _otherColor,
@@ -158,7 +182,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                 today: today,
                 chats: chats,
                 colors: colors,
-                onDay: _showDay,
+                onDay: (day, entries) => _showDay(day, entries, chats, colors),
               ),
               _HoursCard(entries: entries),
             ],
@@ -220,6 +244,131 @@ class _Card extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// What was logged on a day, and a quick way to log something more.
+class _DaySheet extends StatefulWidget {
+  const _DaySheet({
+    required this.day,
+    required this.entries,
+    required this.chats,
+    required this.colors,
+    required this.onOpen,
+    required this.onLog,
+  });
+
+  final DateTime day;
+  final List<Entry> entries;
+
+  /// The logs to choose from.
+  final List<Chat> chats;
+  final Map<int, Color> colors;
+  final void Function(Entry entry) onOpen;
+  final void Function(Chat chat, String body, DateTime at) onLog;
+
+  @override
+  State<_DaySheet> createState() => _DaySheetState();
+}
+
+class _DaySheetState extends State<_DaySheet> {
+  final _note = TextEditingController();
+  TimeOfDay _time = TimeOfDay.now();
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickTime() async {
+    final time = await showTimePicker(context: context, initialTime: _time);
+    if (time != null && mounted) setState(() => _time = time);
+  }
+
+  void _log(Chat chat) {
+    final note = _note.text.trim();
+    final day = widget.day;
+    widget.onLog(
+      chat,
+      note.isEmpty ? 'Done' : note,
+      DateTime(day.year, day.month, day.day, _time.hour, _time.minute),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = widget.entries;
+    return Padding(
+      // Stay above the keyboard.
+      padding: MediaQuery.viewInsetsOf(context),
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.only(bottom: 16),
+        children: [
+          ListTile(
+            title: Text(_dayTitle(widget.day)),
+            subtitle: Text(
+              entries.isEmpty ? 'Nothing logged' : _entryCount(entries.length),
+            ),
+          ),
+          for (final entry in entries.reversed)
+            ListTile(
+              title: Text(_name(entry)),
+              subtitle: Text(
+                entry.body,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: Text(timeLabel(context, entry.at)),
+              onTap: () => widget.onOpen(entry),
+            ),
+          const Divider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 8, 12),
+            child: Row(
+              spacing: 8,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _note,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(
+                      hintText: 'Note (optional)',
+                      border: InputBorder.none,
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _pickTime,
+                  icon: const Icon(Icons.schedule, size: 18),
+                  label: Text(_time.format(context)),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final chat in widget.chats)
+                  ActionChip(
+                    avatar: Center(child: _Swatch(widget.colors[chat.id]!)),
+                    label: Text(chat.name),
+                    tooltip: 'Log ${chat.name}',
+                    onPressed: () => _log(chat),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _name(Entry entry) =>
+      widget.chats.firstWhere((c) => c.id == entry.chatId).name;
 }
 
 /// The last twelve months as little calendars, coloured by log.

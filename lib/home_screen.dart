@@ -4,6 +4,7 @@ import 'activity_screen.dart';
 import 'chat_editor.dart';
 import 'chat_screen.dart';
 import 'export.dart';
+import 'folder.dart';
 import 'models.dart';
 import 'store.dart';
 import 'widgets.dart';
@@ -118,6 +119,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       onTap: () => exportCsv(context, _store),
                       child: const Text('Export all as CSV'),
                     ),
+                    if (canChooseFolder)
+                      PopupMenuItem(
+                        onTap: _showFolder,
+                        child: const Text('Logs folder'),
+                      ),
                   ],
                 ),
               ],
@@ -131,11 +137,106 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
       body: ListenableBuilder(
         listenable: _store,
-        builder: (context, _) =>
-            _store.chats.isEmpty ? _Welcome(store: _store) : _list(context),
+        builder: (context, _) => switch (_store) {
+          LogStore(:final error?) => _unreadable(error),
+          LogStore(chats: []) => _Welcome(store: _store),
+          _ => _list(context),
+        },
       ),
     ),
   );
+
+  Widget _unreadable(String error) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 16,
+        children: [
+          Text(
+            "Can't open your logs",
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          Text(error, textAlign: TextAlign.center),
+          FilledButton(
+            onPressed: () async {
+              await ensureStorageAccess();
+              await _store.reload();
+            },
+            child: const Text('Try again'),
+          ),
+          if (canChooseFolder)
+            TextButton(
+              onPressed: _changeFolder,
+              child: const Text('Choose another folder'),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _showFolder() async {
+    final change = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Logs folder'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 12,
+          children: [
+            SelectableText(_store.folder),
+            const Text('Each log is a Markdown file in this folder.'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Change'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    if (change == true && mounted) await _changeFolder();
+  }
+
+  Future<void> _changeFolder() async {
+    final folder = await pickFolder();
+    if (folder == null || !mounted) return;
+    var bring = false;
+    if (_store.chats.isNotEmpty) {
+      final answer = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Copy your logs there?'),
+          content: const Text(
+            'Logs with the same name are combined. The current files stay '
+            'where they are.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text("Don't copy"),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Copy'),
+            ),
+          ],
+        ),
+      );
+      if (answer == null || !mounted) return;
+      bring = answer;
+    }
+    await attempt(context, () async {
+      await _store.moveTo(folder, bringLogs: bring);
+      await rememberFolder(folder);
+    });
+  }
 
   Widget _list(BuildContext context) {
     final query = _query;
@@ -235,15 +336,15 @@ class _Welcome extends StatelessWidget {
               for (final name in _suggestions)
                 ActionChip(
                   label: Text(name),
-                  onPressed: () => store.addChat(name),
+                  onPressed: () => attempt(context, () => store.addChat(name)),
                 ),
               ActionChip(
                 label: const Text('Add all four'),
-                onPressed: () async {
+                onPressed: () => attempt(context, () async {
                   for (final name in _suggestions) {
                     await store.addChat(name);
                   }
-                },
+                }),
               ),
             ],
           ),

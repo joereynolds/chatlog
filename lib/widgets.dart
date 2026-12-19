@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import 'store.dart';
+
 /// "Today", "Yesterday", "Tuesday", "3 Dec" or "3 Dec 2024".
 String dayLabel(DateTime day, {DateTime? now}) {
   final today = now ?? DateTime.now();
@@ -36,4 +38,22 @@ Future<DateTime?> pickDateTime(BuildContext context, DateTime initial) async {
   );
   if (time == null) return null;
   return DateTime(date.year, date.month, date.day, time.hour, time.minute);
+}
+
+/// Makes a [change] to the store, showing why if it fails. Returns whether it
+/// succeeded.
+Future<bool> attempt(
+  BuildContext context,
+  Future<void> Function() change,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await change();
+    return true;
+  } on StoreException catch (e) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(e.message)));
+    return false;
+  }
 }

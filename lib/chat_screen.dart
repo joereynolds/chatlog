@@ -100,8 +100,11 @@ class _ChatScreenState extends State<ChatScreen> {
     if (body.isEmpty || _sending) return;
     _sending = true;
     try {
-      await _store.addEntry(widget.chatId, body, at: _at);
-      if (!mounted) return;
+      final sent = await attempt(
+        context,
+        () => _store.addEntry(widget.chatId, body, at: _at),
+      );
+      if (!sent || !mounted) return;
       _input.clear();
       setState(() => _at = null);
       if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -155,15 +158,21 @@ class _ChatScreenState extends State<ChatScreen> {
           context: context,
           builder: (_) => _EditEntryDialog(body: entry.body),
         );
-        if (body != null) await _store.updateEntry(entry.id, body: body);
+        if (body == null || !mounted) return;
+        await attempt(context, () => _store.updateEntry(entry.id, body: body));
       case _EntryAction.time:
         final at = await pickDateTime(context, entry.at);
-        if (at != null) await _store.updateEntry(entry.id, at: at);
+        if (at == null || !mounted) return;
+        await attempt(context, () => _store.updateEntry(entry.id, at: at));
       case _EntryAction.copy:
         await Clipboard.setData(ClipboardData(text: entry.body));
       case _EntryAction.delete:
         final messenger = ScaffoldMessenger.of(context);
-        await _store.deleteEntry(entry.id);
+        final deleted = await attempt(
+          context,
+          () => _store.deleteEntry(entry.id),
+        );
+        if (!deleted) return;
         messenger
           ..hideCurrentSnackBar()
           ..showSnackBar(
@@ -213,8 +222,9 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    Navigator.pop(context);
-    await _store.deleteChat(chat.id);
+    if (await attempt(context, () => _store.deleteChat(chat.id)) && mounted) {
+      Navigator.pop(context);
+    }
   }
 
   static String _count(int n) => n == 1 ? '1 entry' : '$n entries';
@@ -222,8 +232,8 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final chat = _store.chat(widget.chatId);
-    // Deleted: the route is already on its way out.
-    if (chat == null) return const Scaffold();
+    // Deleted, here or by something else.
+    if (chat == null) return Scaffold(appBar: AppBar());
     return PopScope(
       canPop: !_filtering,
       onPopInvokedWithResult: (didPop, _) {

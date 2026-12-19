@@ -1,24 +1,23 @@
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import 'models.dart';
 import 'store.dart';
 
-/// One row per entry, oldest first, with the columns Date, Time, Log, Entry.
+/// One row per entry of [entries] (newest first), oldest first, with the columns Date, Time, Log, Entry.
 ///
 /// Dates and times are ISO formatted, which spreadsheets recognise whatever
 /// their locale.
 String entriesToCsv(Iterable<Entry> entries, Map<int, String> chatNames) {
   final date = DateFormat('yyyy-MM-dd', 'en_US');
   final time = DateFormat('HH:mm', 'en_US');
-  final sorted = entries.toList()
-    ..sort((a, b) {
-      final byTime = a.at.compareTo(b.at);
-      return byTime != 0 ? byTime : a.id.compareTo(b.id);
-    });
+  // Stable, so entries of the same minute stay in order.
+  final sorted = entries.toList().reversed.toList();
+  mergeSort(sorted, compare: (a, b) => a.at.compareTo(b.at));
   final rows = [
     ['Date', 'Time', 'Log', 'Entry'],
     for (final e in sorted)

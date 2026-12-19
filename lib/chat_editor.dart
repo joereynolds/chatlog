@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'models.dart';
 import 'store.dart';
+import 'widgets.dart';
 
 /// Creates a chat, or renames [existing]. Pops with the chat's id when saved.
 class ChatEditor extends StatefulWidget {
@@ -29,12 +30,15 @@ class _ChatEditorState extends State<ChatEditor> {
     if (name.isEmpty || _saving) return;
     _saving = true;
     var id = widget.existing?.id;
-    if (id == null) {
-      id = await widget.store.addChat(name);
-    } else {
-      await widget.store.renameChat(id, name);
-    }
-    if (mounted) Navigator.pop(context, id);
+    final saved = await attempt(context, () async {
+      if (id == null) {
+        id = await widget.store.addChat(name);
+      } else {
+        await widget.store.renameChat(id!, name);
+      }
+    });
+    _saving = false;
+    if (saved && mounted) Navigator.pop(context, id);
   }
 
   @override
