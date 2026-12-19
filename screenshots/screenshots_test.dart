@@ -151,6 +151,7 @@ void main() {
     await tap(find.byType(BackButton));
     await tap(find.byTooltip('Activity'));
     await shot('activity');
+    await tap(find.text('Month'));
     final emptyDay = find.byWidgetPredicate(
       (w) => w is Tooltip && (w.message ?? '').endsWith('\nNothing logged'),
     );

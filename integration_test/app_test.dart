@@ -297,6 +297,40 @@ void main() {
     await tap(find.byTooltip('Log Gym'));
     await until(find.byTooltip('$day\nGym'));
     expect(await logged(), ['Gym: Done']);
+
+    // Month view: tap a month's name, log to a day by its number, go back a
+    // month with the arrow and forward with a swipe.
+    final thisMonth = DateFormat('MMMM y').format(now);
+    final lastMonth = DateTime(now.year, now.month - 1);
+    await tap(find.text(DateFormat('MMM').format(lastMonth)));
+    await until(find.text(DateFormat('MMMM y').format(lastMonth)));
+    final before = (await store.entries()).length;
+    await tap(find.text('15'));
+    await until(
+      find.text(
+        DateFormat('EEE d MMM y')
+            .format(DateTime(lastMonth.year, lastMonth.month, 15)),
+      ),
+    );
+    await tap(find.byTooltip('Log Running'));
+    await until(find.byType(BottomSheet), gone: true);
+    expect(await store.entries(), hasLength(before + 1));
+    expect(
+      (await store.entries()).any(
+        (e) =>
+            e.body == 'Done' && e.at.month == lastMonth.month && e.at.day == 15,
+      ),
+      isTrue,
+    );
+    await tester.fling(find.text('15'), const Offset(-200, 0), 1000);
+    await until(find.text(thisMonth));
+    await shot('13-month');
+    await tap(find.byTooltip('Previous month'));
+    await until(find.text(thisMonth), gone: true);
+    await tap(find.widgetWithText(TextButton, 'Year'));
+    await tap(find.widgetWithText(TextButton, 'Month'));
+    await until(find.text(thisMonth));
+    await tap(find.widgetWithText(TextButton, 'Year'));
     await binding.setSurfaceSize(const Size(1100, 1250));
     await until(find.text('Year'));
     await shot('10-activity-wide');

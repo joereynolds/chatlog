@@ -48,6 +48,9 @@ class _ActivityScreenState extends State<ActivityScreen> {
   /// The log being shown, or null for all of them.
   int? _chatId;
 
+  /// The month being shown, or null for the whole year.
+  DateTime? _month;
+
   LogStore get _store => widget.store;
 
   @override
@@ -177,9 +180,11 @@ class _ActivityScreenState extends State<ActivityScreen> {
             padding: const EdgeInsets.symmetric(vertical: 12),
             children: [
               _filter(),
-              _YearCard(
+              _CalendarCard(
                 byDay: byDay,
                 today: today,
+                month: _month,
+                onMonth: (month) => setState(() => _month = month),
                 chats: chats,
                 colors: colors,
                 onDay: (day, entries) => _showDay(day, entries, chats, colors),
@@ -220,10 +225,12 @@ class _Card extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.children,
+    this.trailing,
   });
 
   final String title;
   final String subtitle;
+  final Widget? trailing;
   final List<Widget> children;
 
   @override
@@ -235,9 +242,25 @@ class _Card extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 2),
-          Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+          Row(
+            spacing: 12,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 2,
+                  children: [
+                    Text(title, style: Theme.of(context).textTheme.titleMedium),
+                    Text(
+                      subtitle,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              ?trailing,
+            ],
+          ),
           const SizedBox(height: 16),
           ...children,
         ],
@@ -371,11 +394,14 @@ class _DaySheetState extends State<_DaySheet> {
       widget.chats.firstWhere((c) => c.id == entry.chatId).name;
 }
 
-/// The last twelve months as little calendars, coloured by log.
-class _YearCard extends StatelessWidget {
-  const _YearCard({
+/// A calendar coloured by log: the last twelve months, or one month with days
+/// big enough to read and tap.
+class _CalendarCard extends StatelessWidget {
+  const _CalendarCard({
     required this.byDay,
     required this.today,
+    required this.month,
+    required this.onMonth,
     required this.chats,
     required this.colors,
     required this.onDay,
@@ -384,6 +410,10 @@ class _YearCard extends StatelessWidget {
   final Map<DateTime, List<Entry>> byDay;
   final DateTime today;
 
+  /// The first day of the month to show, or null for the year.
+  final DateTime? month;
+  final ValueChanged<DateTime?> onMonth;
+
   /// The logs being shown, oldest first.
   final List<Chat> chats;
   final Map<int, Color> colors;
@@ -391,26 +421,55 @@ class _YearCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final first = DateTime(today.year, today.month - 11);
-    final shown = byDay.entries.where((e) => !e.key.isBefore(first));
+    final month = this.month;
+    final thisMonth = DateTime(today.year, today.month);
+    final first = month ?? DateTime(today.year, today.month - 11);
+    final end = month == null
+        ? addDays(today, 1)
+        : DateTime(month.year, month.month + 1);
+    final shown = byDay.entries.where(
+      (e) => !e.key.isBefore(first) && e.key.isBefore(end),
+    );
     final total = shown.fold(0, (sum, e) => sum + e.value.length);
     final streak = currentStreak(byDay, today);
+    Widget cell(DateTime day) => _DayCell(
+      day: day,
+      entries: byDay[day] ?? const [],
+      chats: chats,
+      colors: colors,
+      onDay: onDay,
+      numbered: month != null,
+      isToday: day == today,
+    );
     return _Card(
-      title: 'Year',
+      title: month == null ? 'Year' : DateFormat('MMMM y').format(month),
       subtitle:
-          '${_entryCount(total)} on ${_days(shown.length)} · '
-          'current streak ${_days(streak)}',
+          '${_entryCount(total)} on ${_days(shown.length)}'
+          '${month == null ? ' · $streak-day streak' : ''}',
+      trailing: month == null
+          ? TextButton.icon(
+              onPressed: () => onMonth(thisMonth),
+              icon: const Icon(Icons.calendar_view_month, size: 18),
+              label: const Text('Month'),
+            )
+          : TextButton.icon(
+              onPressed: () => onMonth(null),
+              icon: const Icon(Icons.calendar_month, size: 18),
+              label: const Text('Year'),
+            ),
       children: [
-        _Months(
-          today: today,
-          cell: (day) => _DayCell(
-            day: day,
-            entries: byDay[day] ?? const [],
-            chats: chats,
-            colors: colors,
-            onDay: onDay,
+        if (month == null)
+          _Months(today: today, cell: cell, onMonth: onMonth)
+        else
+          _Month(
+            month: month,
+            today: today,
+            cell: cell,
+            onPrevious: () => onMonth(DateTime(month.year, month.month - 1)),
+            onNext: month.isBefore(thisMonth)
+                ? () => onMonth(DateTime(month.year, month.month + 1))
+                : null,
           ),
-        ),
         const SizedBox(height: 16),
         _LogLegend(chats: chats, colors: colors),
       ],
@@ -418,11 +477,111 @@ class _YearCard extends StatelessWidget {
   }
 }
 
+/// One month, filling the width. Swipe or use the arrows for another.
+class _Month extends StatelessWidget {
+  const _Month({
+    required this.month,
+    required this.today,
+    required this.cell,
+    required this.onPrevious,
+    required this.onNext,
+  });
+
+  final DateTime month;
+  final DateTime today;
+  final Widget Function(DateTime day) cell;
+  final VoidCallback onPrevious;
+
+  /// Null if there is nothing later to show.
+  final VoidCallback? onNext;
+
+  @override
+  Widget build(BuildContext context) {
+    final small = Theme.of(context).textTheme.labelMedium;
+    final blanks = month.weekday - 1;
+    final length = DateTime(month.year, month.month + 1, 0).day;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: GestureDetector(
+          onHorizontalDragEnd: (details) {
+            final speed = details.primaryVelocity ?? 0;
+            if (speed > 200) onPrevious();
+            if (speed < -200) onNext?.call();
+          },
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  IconButton(
+                    tooltip: 'Previous month',
+                    onPressed: onPrevious,
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Text('Tap a day to log', style: small),
+                  IconButton(
+                    tooltip: 'Next month',
+                    onPressed: onNext,
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  for (var d = 0; d < 7; d++)
+                    Expanded(
+                      child: Text(
+                        DateFormat.E().format(addDays(month, d - blanks)),
+                        textAlign: TextAlign.center,
+                        style: small,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              // Always six weeks, so the arrows and the rest stay put.
+              for (var week = 0; week < 6; week++)
+                Row(
+                  children: [
+                    for (
+                      var d = week * 7 - blanks;
+                      d < week * 7 - blanks + 7;
+                      d++
+                    )
+                      Expanded(
+                        child: AspectRatio(
+                          aspectRatio: 1,
+                          child: d < 0 || d >= length
+                              ? null
+                              : addDays(month, d).isAfter(today)
+                              ? Center(child: Text('${d + 1}', style: small))
+                              : cell(addDays(month, d)),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// A calendar for each of the last twelve months, built from [cell].
 class _Months extends StatelessWidget {
-  const _Months({required this.today, required this.cell});
+  const _Months({
+    required this.today,
+    required this.cell,
+    required this.onMonth,
+  });
 
   final DateTime today;
+
+  /// Called with the month whose name was tapped.
+  final ValueChanged<DateTime> onMonth;
   final Widget Function(DateTime day) cell;
 
   @override
@@ -435,7 +594,7 @@ class _Months extends StatelessWidget {
       final size = (width / 7 * 10).floor() / 10;
       return Wrap(
         spacing: gap,
-        runSpacing: 12,
+        runSpacing: 4,
         children: [
           for (var i = 11; i >= 0; i--)
             SizedBox(
@@ -455,11 +614,25 @@ class _Months extends StatelessWidget {
     final length = DateTime(first.year, first.month + 1, 0).day;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 4,
       children: [
-        Text(
-          DateFormat('MMM').format(first),
-          style: Theme.of(context).textTheme.labelMedium,
+        InkWell(
+          onTap: () => onMonth(first),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              children: [
+                Text(
+                  DateFormat('MMM').format(first),
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                Icon(
+                  Icons.chevron_right,
+                  size: 16,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
         ),
         Wrap(
           children: [
@@ -486,6 +659,8 @@ class _DayCell extends StatelessWidget {
     required this.chats,
     required this.colors,
     required this.onDay,
+    required this.numbered,
+    required this.isToday,
   });
 
   final DateTime day;
@@ -493,6 +668,10 @@ class _DayCell extends StatelessWidget {
   final List<Chat> chats;
   final Map<int, Color> colors;
   final _OnDay onDay;
+
+  /// Whether the square is big enough to show which day it is.
+  final bool numbered;
+  final bool isToday;
 
   @override
   Widget build(BuildContext context) {
@@ -510,25 +689,63 @@ class _DayCell extends StatelessWidget {
         // The gap is part of the target, as the cells are small.
         behavior: HitTestBehavior.opaque,
         onTap: () => onDay(day, entries),
-        child: Padding(
-          padding: const EdgeInsets.all(1.5),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 1,
-              children: [
-                if (used.isEmpty)
-                  const Expanded(child: ColoredBox(color: _emptyColor)),
-                for (final chat in used)
-                  Expanded(child: ColoredBox(color: colors[chat.id]!)),
-              ],
-            ),
-          ),
-        ),
+        child: numbered ? _numbered(context, used) : _plain(used),
       ),
     );
   }
+
+  Widget _plain(List<Chat> used) => Padding(
+    padding: const EdgeInsets.all(1.5),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(3),
+      child: used.isEmpty
+          ? const ColoredBox(color: _emptyColor, child: SizedBox.expand())
+          : _stripes(used),
+    ),
+  );
+
+  /// The number gets a plain background, as it can't be read on every colour.
+  Widget _numbered(BuildContext context, List<Chat> used) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.all(2),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: _emptyColor,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      foregroundDecoration: isToday
+          ? BoxDecoration(
+              border: Border.all(color: scheme.onSurface, width: 1.5),
+              borderRadius: BorderRadius.circular(8),
+            )
+          : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Center(
+              child: Text(
+                '${day.day}',
+                style: Theme.of(context).textTheme.labelLarge
+                    ?.copyWith(color: scheme.onSurface),
+              ),
+            ),
+          ),
+          if (used.isNotEmpty) Expanded(child: _stripes(used)),
+        ],
+      ),
+    );
+  }
+
+  Widget _stripes(List<Chat> used) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 1,
+    children: [
+      for (final chat in used)
+        Expanded(child: ColoredBox(color: colors[chat.id]!)),
+    ],
+  );
 }
 
 class _LogLegend extends StatelessWidget {
