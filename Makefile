@@ -1,6 +1,6 @@
 APK_DIR := build/app/outputs/flutter-apk
 
-.PHONY: linux apk mobile test
+.PHONY: linux apk mobile test screenshots
 
 linux:
 	flutter run -d linux
@@ -26,3 +26,7 @@ test:
 	flutter analyze
 	flutter test
 	flutter test integration_test -d linux
+
+# The images in the README, from made-up logs.
+screenshots:
+	flutter test screenshots --update-goldens
